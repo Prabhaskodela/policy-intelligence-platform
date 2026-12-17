@@ -1,5 +1,7 @@
 # Policy Intelligence Platform
 
+**Live demo:** [policy-intelligence-platform.vercel.app](https://policy-intelligence-platform.vercel.app/)
+
 A shared workspace for searching workplace policies, uploading source documents, and reviewing the text behind each answer.
 
 ## Features
