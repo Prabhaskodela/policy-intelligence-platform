@@ -6,6 +6,7 @@ export const runtime = 'nodejs';
 export const maxDuration = 30;
 
 type Policy = { id: string; title: string; content: string; rank: number };
+type PolicyRule = { id: string; title: string; text: string; doc: Policy; score: number };
 const stopWords = new Set(['how','what','when','where','which','who','why','many','much','can','could','would','should','will','shall','may','might','must','have','has','had','does','did','doing','are','was','were','been','being','the','and','but','for','from','with','about','into','onto','over','under','this','that','these','those','there','here','their','they','them','your','our','its','his','her','you','i','we','me','my','a','an','to','of','in','on','at','by','as','is','it','be','do','or']);
 const synonyms: Record<string,string> = { leaves:'leave', days:'day', weeks:'week', months:'month', hours:'hour', policies:'policy', carry:'carryover' };
 const terms = (value: string) => (value.toLowerCase().match(/[a-z0-9]+/g) || [])
@@ -14,10 +15,25 @@ const terms = (value: string) => (value.toLowerCase().match(/[a-z0-9]+/g) || [])
 
 function buildRetrievalAnswer(docs: Policy[], question: string) {
   const words = terms(question);
-  const excerpts = docs.flatMap(doc => doc.content.split(/(?<=[.!?])\s+/).map(text => ({ text: text.trim(), doc, score: words.filter(word => text.toLowerCase().includes(word)).length })))
+  const rules: PolicyRule[] = docs.flatMap(doc => {
+    const content = doc.content.replace(/\\n/g, '\n');
+    const matches = [...content.matchAll(/^###\s+([A-Z]+-\d{2})\s+[—–-]\s+(.+)$/gm)];
+    return matches.map((match, index) => {
+      const start = (match.index || 0) + match[0].length;
+      const end = matches[index + 1]?.index ?? content.length;
+      const text = content.slice(start, end).trim().replace(/\s+/g, ' ');
+      const searchable = `${match[1]} ${match[2]} ${text}`.toLowerCase();
+      return { id: match[1], title: match[2].trim(), text, doc, score: words.reduce((n, word) => n + (searchable.includes(word) ? 1 : 0), 0) };
+    });
+  }).filter(rule => rule.text && rule.score > 0).sort((a,b)=>b.score-a.score).slice(0,4);
+  const selected = rules.length ? rules : docs.flatMap(doc => doc.content.replace(/\\n/g, '\n').split(/(?<=[.!?])\s+/).map(text => ({ text: text.trim(), doc, score: words.filter(word => text.toLowerCase().includes(word)).length })))
     .filter(item => item.text.length > 0).sort((a,b)=>b.score-a.score).slice(0,3);
-  const answer = excerpts.length ? `Here are the most relevant statements in your policy library:\n\n${excerpts.map(item => `• ${item.text}`).join('\n\n')}` : 'I could not find an answer in the current policy library. Contact People Operations for guidance.';
-  const sources = [...new Map(excerpts.map(item => [item.doc.id, { id: item.doc.id, title: item.doc.title }])).values()];
+  const ruleRefs = rules.map(rule => rule.id);
+  const answer = selected.length
+    ? `## Answer\n${rules.length ? rules[0].text : selected[0].text}\n\n## Explanation\n${rules.length > 1 ? rules.slice(1,3).map(rule => `- ${rule.text}`).join('\n') : 'The response above is quoted from the matching policy text. Check the cited source for scope, eligibility, and any applicable exceptions.'}\n\n## Applicable rules\n${rules.length ? rules.map(rule => `- **${rule.id} — ${rule.title}** (${rule.doc.title})`).join('\n') : 'No numbered rule was present in the matching text.'}`
+    : 'No matching policy text was found in the documents available to your account. Check the shared library or contact People Operations.';
+  const sourceDocs = rules.length ? rules.map(rule => rule.doc) : selected.map(item => item.doc);
+  const sources = [...new Map(sourceDocs.map(doc => [doc.id, { id: doc.id, title: doc.title, ruleRefs: ruleRefs.filter(ruleId => rules.some(rule => rule.id === ruleId && rule.doc.id === doc.id)) }])).values()];
   return { answer, sources };
 }
 
@@ -63,14 +79,15 @@ export async function POST(request: Request) {
       const completion = await client.chat.completions.create({
         model: process.env.OPENAI_MODEL || 'gpt-4o-mini', temperature: 0.1,
         messages: [
-          { role: 'system', content: 'You are Policy Intelligence Assistant, an employee policy assistant. Answer only using the supplied policy documents. If they do not contain the answer, clearly say so and recommend asking People Operations. Never invent rules or provide legal advice. Refer to source markers like [1]. Keep responses direct and practical.' },
+          { role: 'system', content: 'You are a workplace policy assistant. Use only the supplied fictional or organizational policy text; never invent eligibility, amounts, deadlines, exceptions, or legal rights. If the documents do not answer the question, say so plainly and suggest People Operations. Return concise Markdown with exactly these sections: ## Answer (direct answer), ## Explanation (scope, conditions, and practical implications), ## Applicable rules (cite exact rule IDs such as [LEAVE-05]), and ## Sources (cite supplied document markers such as [1]). Every factual statement must have a rule ID and source marker. Do not cite a rule that is not present in the supplied text.' },
           { role: 'user', content: `POLICY DOCUMENTS:\n${context}\n\nQUESTION:\n${question}` },
         ],
       });
       const answer = completion.choices[0]?.message?.content?.trim() || 'The available policy text did not produce an answer. Please check with People Operations.';
       const cited = [...answer.matchAll(/\[(\d+)\]/g)].map(match => Number(match[1]) - 1).filter(i => i >= 0 && i < docs.length);
-      const sourceIndexes = [...new Set(cited)];
-      const sources = sourceIndexes.map(i => ({ id: docs[i].id, title: docs[i].title }));
+      const citedRules = [...new Set([...answer.matchAll(/\[([A-Z]+-\d{2})\]/g)].map(match => match[1]))];
+      const sourceIndexes = [...new Set(cited.length ? cited : docs.map((doc, index) => citedRules.some(ruleId => doc.content.includes(ruleId)) ? index : -1).filter(index => index >= 0))];
+      const sources = sourceIndexes.map(i => ({ id: docs[i].id, title: docs[i].title, ruleRefs: citedRules.filter(ruleId => docs[i].content.includes(ruleId)) }));
       return NextResponse.json({ mode: 'ai', answer, sources });
     } catch (error) {
       console.error('OpenAI answer generation failed; returning retrieved policy text:', error);
