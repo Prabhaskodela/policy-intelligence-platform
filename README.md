@@ -69,7 +69,7 @@ Open [http://localhost:3000](http://localhost:3000). To check types and create a
 
 ## Deploy to Vercel
 
-1. Create a GitHub repository named `policy-intelligence-platform` and push the contents of this directory to its root.
+1. Push the contents of this directory to the root of your GitHub repository.
 2. Import the repository from the Vercel dashboard. Keep the root directory set to `.`.
 3. Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to the Vercel project environment variables. Add `OPENAI_API_KEY` and `OPENAI_MODEL` if generated answers are required.
 4. Deploy the project.
