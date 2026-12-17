@@ -6,7 +6,11 @@ export const runtime = 'nodejs';
 export const maxDuration = 30;
 
 type Policy = { id: string; title: string; content: string; rank: number };
-const terms = (value: string) => value.toLowerCase().match(/[a-z0-9]+/g)?.filter(word => word.length > 2) || [];
+const stopWords = new Set(['how','what','when','where','which','who','why','many','much','can','could','would','should','will','shall','may','might','must','have','has','had','does','did','doing','are','was','were','been','being','the','and','but','for','from','with','about','into','onto','over','under','this','that','these','those','there','here','their','they','them','your','our','its','his','her','you','i','we','me','my','a','an','to','of','in','on','at','by','as','is','it','be','do','or']);
+const synonyms: Record<string,string> = { leaves:'leave', days:'day', weeks:'week', months:'month', hours:'hour', policies:'policy', carry:'carryover' };
+const terms = (value: string) => (value.toLowerCase().match(/[a-z0-9]+/g) || [])
+  .filter(word => word.length > 2 && !stopWords.has(word))
+  .map(word => synonyms[word] || word);
 
 function buildRetrievalAnswer(docs: Policy[], question: string) {
   const words = terms(question);
@@ -25,13 +29,15 @@ export async function POST(request: Request) {
     const question = typeof body.question === 'string' ? body.question.trim().slice(0, 1200) : '';
     if (!question) return NextResponse.json({ error: 'Enter a question to continue.' }, { status: 400 });
 
-    const { data: policies, error } = await auth.client.rpc('search_policy_documents', { search_query: question, result_limit: 8 });
+    const queryTerms = terms(question);
+    const searchQuery = queryTerms.length ? [...new Set(queryTerms)].join(' OR ') : question;
+    const { data: policies, error } = await auth.client.rpc('search_policy_documents', { search_query: searchQuery, result_limit: 8 });
     if (error) {
       console.error('Policy retrieval failed:', { code: error.code, message: error.message });
       return NextResponse.json({ error: 'Policy search is temporarily unavailable. Check the database setup and try again.' }, { status: 503 });
     }
     const docs = (policies || []) as Policy[];
-    if (!docs.length) return NextResponse.json({ mode: 'retrieval', answer: 'I could not find a matching answer in the current policy library. Contact People Operations for guidance.', sources: [] });
+    if (!docs.length) return NextResponse.json({ mode: 'retrieval', answer: 'No matching policy text was returned. Check that your account can access the shared policy library, then contact People Operations if the policy is not there.', sources: [] });
 
     const key = process.env.OPENAI_API_KEY;
     if (!key) {
@@ -62,3 +68,4 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'The answer service is temporarily unavailable. Please try again.' }, { status: 500 });
   }
 }
+
