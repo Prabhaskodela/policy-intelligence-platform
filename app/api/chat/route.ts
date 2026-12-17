@@ -21,6 +21,13 @@ function buildRetrievalAnswer(docs: Policy[], question: string) {
   return { answer, sources };
 }
 
+function rankPolicies(docs: Omit<Policy, 'rank'>[], queryTerms: string[]): Policy[] {
+  return docs.map(doc => {
+    const searchableText = `${doc.title} ${doc.content}`.toLowerCase();
+    return { ...doc, rank: queryTerms.reduce((score, term) => score + (searchableText.includes(term) ? 1 : 0), 0) };
+  }).filter(doc => doc.rank > 0).sort((a,b) => b.rank - a.rank).slice(0,8);
+}
+
 export async function POST(request: Request) {
   try {
     const auth = await authenticatedClient(request);
@@ -31,13 +38,19 @@ export async function POST(request: Request) {
 
     const queryTerms = terms(question);
     const searchQuery = queryTerms.length ? [...new Set(queryTerms)].join(' OR ') : question;
-    const { data: policies, error } = await auth.client.rpc('search_policy_documents', { search_query: searchQuery, result_limit: 8 });
-    if (error) {
-      console.error('Policy retrieval failed:', { code: error.code, message: error.message });
-      return NextResponse.json({ error: 'Policy search is temporarily unavailable. Check the database setup and try again.' }, { status: 503 });
+    const { data: policies, error: searchError } = await auth.client.rpc('search_policy_documents', { search_query: searchQuery, result_limit: 8 });
+    if (searchError) console.error('Policy full-text search failed; trying workspace documents:', { code: searchError.code, message: searchError.message });
+    let docs = (policies || []) as Policy[];
+    if (searchError || !docs.length) {
+      const { data: workspaceDocs, error: documentsError } = await auth.client.from('documents')
+        .select('id,title,content').order('created_at', { ascending: false }).limit(50);
+      if (documentsError) {
+        console.error('Policy document read failed:', { code: documentsError.code, message: documentsError.message });
+        return NextResponse.json({ error: 'Policy documents are unavailable to this account. Check the shared library access rules and try again.' }, { status: 503 });
+      }
+      docs = rankPolicies((workspaceDocs || []) as Omit<Policy, 'rank'>[], queryTerms);
     }
-    const docs = (policies || []) as Policy[];
-    if (!docs.length) return NextResponse.json({ mode: 'retrieval', answer: 'No matching policy text was returned. Check that your account can access the shared policy library, then contact People Operations if the policy is not there.', sources: [] });
+    if (!docs.length) return NextResponse.json({ mode: 'retrieval', answer: 'No matching policy text was found. Check that your account can access the shared policy library, then contact People Operations if the policy is not there.', sources: [] });
 
     const key = process.env.OPENAI_API_KEY;
     if (!key) {
