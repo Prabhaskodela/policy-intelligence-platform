@@ -8,7 +8,7 @@ A shared workspace for searching workplace policies, uploading source documents,
 
 - Email sign-in with owner and collaborator access
 - Private PDF, TXT, and Markdown uploads
-- Full-text policy search with source references
+- Full-text policy search with numbered rule references and source documents
 - Optional OpenAI answer generation; source retrieval works without an API key
 - Per-member chat history and live document updates
 
@@ -52,5 +52,5 @@ npm run typecheck
 npm run build
 ```
 
-The SQL setup and `demo-policies/` include five fictional policy examples. Uploads support text-based PDF, TXT, and Markdown files up to 4 MB. Scanned PDFs and OCR are not supported. The examples are for demonstration only and do not describe a real employer's policies.
+The SQL setup and `demo-policies/` include ten fictional, structured policy examples. Answers show the matching rule identifiers and source documents; when no matching rule is found, the assistant says so instead of inventing a policy. Uploads support text-based PDF, TXT, and Markdown files up to 4 MB. Scanned PDFs and OCR are not supported. Sample policies are for demonstration only and do not describe a real employer's policies.
 
